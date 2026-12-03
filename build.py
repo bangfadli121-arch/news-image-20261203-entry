@@ -1,287 +1,196 @@
 #!/usr/bin/env python3
-"""Draw the 3 December 2026 world-news front page.
+"""Render the 3 December 2026 front page: THE WORLD, a one-page newspaper.
 
-Renders one 1024x1024 PNG newspaper front page from the stories listed
-in STORIES below. No network, fully deterministic: the same code always
-writes the same bytes (Pillow's PNG encoder output is deterministic for
-a fixed image, and no timestamps are embedded).
+Draws a 1024x1024 PNG with Pillow. No network, no randomness, no clock:
+the same code always writes the same bytes.
 """
-import math
+
 import os
 
 from PIL import Image, ImageDraw, ImageFont
 
 W, H = 1024, 1024
 MARGIN = 36
-CW = W - 2 * MARGIN  # 952
+CONTENT = W - 2 * MARGIN
 
-CREAM = (247, 241, 227)
-INK = (26, 26, 30)
-NAVY = (24, 42, 74)
-NAVY_LIGHT = (38, 64, 108)
-RED = (178, 34, 34)
-RED_DARK = (140, 22, 22)
-GOLD = (212, 175, 55)
-GREY = (90, 86, 78)
-RULE = (60, 58, 52)
-CARD_BG = (255, 252, 244)
+PAPER = (247, 241, 227)
+INK = (26, 35, 64)
+RED = (164, 31, 36)
+GOLD = (201, 162, 39)
+GRAY = (96, 93, 84)
+BOX_FILL = (240, 231, 201)
 
-SERIF = "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf"
-SERIF_BOLD = "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf"
-SERIF_ITALIC = "/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf"
-SANS = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
-SANS_BOLD = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+FONT_DIR = "/usr/share/fonts/truetype/dejavu"
 
 
-def font(path, size):
-    try:
-        return ImageFont.truetype(path, size)
-    except OSError:
-        return ImageFont.truetype(SANS, size)
+def font(name, size):
+    return ImageFont.truetype(os.path.join(FONT_DIR, name), size)
 
 
-def wrap(draw, text, fnt, max_width):
-    """Greedy word wrap; returns a list of lines that fit max_width."""
+SERIF_B = font("DejaVuSerif-Bold.ttf", 88)
+SERIF_HEAD = font("DejaVuSerif-Bold.ttf", 44)
+SERIF_DECK = font("DejaVuSerif.ttf", 19)
+SERIF_CARD = font("DejaVuSerif-Bold.ttf", 24)
+SERIF_STAT = font("DejaVuSerif-Bold.ttf", 30)
+SANS_BIG = font("DejaVuSans-Bold.ttf", 20)
+SANS_KICK = font("DejaVuSans-Bold.ttf", 16)
+SANS_CARD_KICK = font("DejaVuSans-Bold.ttf", 15)
+SANS_BODY = font("DejaVuSans.ttf", 14)
+SANS_STAT = font("DejaVuSans.ttf", 13)
+SANS_ALSO = font("DejaVuSans.ttf", 14)
+SANS_ALSO_B = font("DejaVuSans-Bold.ttf", 14)
+SANS_FOOT = font("DejaVuSans.ttf", 13)
+
+
+def wrap(draw, text, fnt, width):
+    """Greedy word wrap; returns a list of lines that fit in width."""
     lines = []
-    for paragraph in text.split("\n"):
-        words = paragraph.split()
-        if not words:
-            lines.append("")
-            continue
-        cur = words[0]
-        for word in words[1:]:
-            trial = cur + " " + word
-            if draw.textlength(trial, font=fnt) <= max_width:
-                cur = trial
-            else:
-                lines.append(cur)
-                cur = word
-        lines.append(cur)
+    current = ""
+    for word in text.split(" "):
+        trial = word if not current else current + " " + word
+        if draw.textlength(trial, font=fnt) <= width:
+            current = trial
+        else:
+            if current:
+                lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
     return lines
 
 
-def draw_wrapped(draw, x, y, text, fnt, max_width, fill, leading=None):
-    """Draw wrapped text; returns the y just below the last line."""
-    if leading is None:
-        leading = int(fnt.size * 1.28)
-    for line in wrap(draw, text, fnt, max_width):
+def draw_lines(draw, lines, x, y, fnt, fill, leading):
+    for line in lines:
         draw.text((x, y), line, font=fnt, fill=fill)
         y += leading
     return y
 
 
-def centre(draw, y, text, fnt, fill, cx=W // 2):
-    w = draw.textlength(text, font=fnt)
-    draw.text((cx - w / 2, y), text, font=fnt, fill=fill)
-    return y + int(fnt.size * 1.28)
+def rule(draw, x, y, w, color, thickness=2):
+    draw.rectangle([x, y, x + w, y + thickness], fill=color)
 
 
-def star_points(cx, cy, r_outer, r_inner, points=5, rot=-90):
-    pts = []
-    for i in range(points * 2):
-        r = r_outer if i % 2 == 0 else r_inner
-        a = math.radians(rot + i * 180.0 / points)
-        pts.append((cx + r * math.cos(a), cy + r * math.sin(a)))
-    return pts
-
-
-def draw_chart(draw, x0, y0, x1, y1):
-    """Gold line chart rising across the panel, with a soft grid."""
-    # grid
-    for i in range(1, 4):
-        gy = y0 + (y1 - y0) * i / 4.0
-        draw.line([x0, gy, x1, gy], fill=(52, 74, 116), width=1)
-    # the line: a long climb with small dips, like six decades of growth
-    rel = [(0.00, 0.88), (0.08, 0.84), (0.16, 0.86), (0.24, 0.78),
-           (0.32, 0.80), (0.40, 0.68), (0.48, 0.70), (0.56, 0.58),
-           (0.64, 0.60), (0.72, 0.46), (0.80, 0.48), (0.88, 0.30),
-           (0.94, 0.32), (1.00, 0.14)]
-    pts = [(x0 + fx * (x1 - x0), y0 + fy * (y1 - y0)) for fx, fy in rel]
-    draw.line(pts, fill=GOLD, width=5, joint="curve")
-    # end dot + arrowhead
-    ex, ey = pts[-1]
-    draw.ellipse([ex - 7, ey - 7, ex + 7, ey + 7], fill=GOLD)
-    draw.polygon([(ex + 2, ey - 12), (ex + 20, ey - 2), (ex + 2, ey + 8)],
-                 fill=GOLD)
-    # year labels
-    yf = font(SANS_BOLD, 15)
-    draw.text((x0, y1 + 6), "1965", font=yf, fill=(180, 186, 200))
-    txt = "2026"
-    tw = draw.textlength(txt, font=yf)
-    draw.text((x1 - tw, y1 + 6), txt, font=yf, fill=(180, 186, 200))
-
-
-def draw_icon(draw, cx, cy, kind):
-    """Small flat icon inside a gold-ringed navy disc."""
-    r = 26
-    draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=NAVY)
-    draw.ellipse([cx - r, cy - r, cx + r, cy + r], outline=GOLD, width=2)
-    if kind == "star":  # gold star on red disc (China)
-        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=RED)
-        draw.ellipse([cx - r, cy - r, cx + r, cy + r], outline=GOLD, width=2)
-        draw.polygon(star_points(cx, cy, 15, 6), fill=GOLD)
-    elif kind == "film":  # film strip
-        draw.rectangle([cx - 13, cy - 12, cx + 13, cy + 12],
-                       fill=(255, 255, 255))
-        for yy in (-8, 0, 8):
-            draw.rectangle([cx - 10, cy + yy - 2, cx - 4, cy + yy + 2],
-                           fill=NAVY)
-            draw.rectangle([cx + 4, cy + yy - 2, cx + 10, cy + yy + 2],
-                           fill=NAVY)
-    elif kind == "shield":  # shield with check
-        draw.polygon([(cx, cy - 14), (cx + 12, cy - 8), (cx + 12, cy + 2),
-                      (cx, cy + 14), (cx - 12, cy + 2), (cx - 12, cy - 8)],
-                     fill=(255, 255, 255))
-        draw.line([cx - 5, cy, cx - 1, cy + 5, cx + 6, cy - 5],
-                  fill=NAVY, width=3)
-    elif kind == "quake":  # cracked ground
-        draw.line([cx - 14, cy + 10, cx - 4, cy - 2, cx + 2, cy + 6,
-                   cx + 12, cy - 8], fill=(255, 255, 255), width=3)
-        draw.line([cx - 14, cy + 12, cx + 14, cy + 12], fill=GOLD, width=3)
-
-
-def build():
-    img = Image.new("RGB", (W, H), CREAM)
-    d = ImageDraw.Draw(img)
-
-    # --- top red bar -------------------------------------------------
-    d.rectangle([0, 0, W, 14], fill=RED)
-
-    # --- masthead ----------------------------------------------------
-    y = 24
-    centre(d, y, "THE WORLD", font(SERIF_BOLD, 92), NAVY)
-    y = 128
-    date_text = "THURSDAY  3  DECEMBER  2026"
-    df = font(SANS_BOLD, 21)
-    dw = d.textlength(date_text, font=df)
-    gap = 18
-    rule_y = y + 13
-    d.line([MARGIN, rule_y, W // 2 - dw / 2 - gap, rule_y], fill=RED, width=3)
-    d.line([W // 2 + dw / 2 + gap, rule_y, W - MARGIN, rule_y], fill=RED,
-           width=3)
-    d.text((W // 2 - dw / 2, y), date_text, font=df, fill=RED_DARK)
-    y = 168
-    d.line([MARGIN, y, W - MARGIN, y], fill=INK, width=3)
-    d.line([MARGIN, y + 5, W - MARGIN, y + 5], fill=INK, width=1)
-
-    # --- lead story: Warren Buffett -----------------------------------
-    y = 188
-    d.text((MARGIN, y), "UNITED STATES  \u00b7  LEAD STORY",
-           font=font(SANS_BOLD, 17), fill=RED)
-    y = 212
-    y = draw_wrapped(d, MARGIN, y,
-                     "Warren Buffett, the Oracle\nof Omaha, Dies at 96",
-                     font(SERIF_BOLD, 44), CW, INK, leading=50)
-    y += 4
-    deck = ("Berkshire Hathaway announced on Tuesday that Warren E. Buffett, "
-            "its chairman emeritus, died peacefully at 96. Tributes poured in "
-            "from presidents to fellow investors for the man who built a "
-            "$1.2 trillion company from a failing textile mill.")
-    y = draw_wrapped(d, MARGIN, y, deck, font(SERIF, 20), CW, INK,
-                     leading=26)
-    y += 8
-
-    # --- lead illustration panel --------------------------------------
-    panel_y0 = y
-    panel_y1 = y + 132
-    d.rectangle([MARGIN, panel_y0, W - MARGIN, panel_y1], fill=NAVY)
-    d.rectangle([MARGIN, panel_y0, W - MARGIN, panel_y0 + 4], fill=GOLD)
-    draw_chart(d, MARGIN + 36, panel_y0 + 16, W - MARGIN - 36,
-               panel_y1 - 44)
-    cap = "The Oracle of Omaha, 1930\u20132026"
-    cf = font(SERIF_ITALIC, 17)
-    cw = d.textlength(cap, font=cf)
-    d.text((W // 2 - cw / 2, panel_y1 - 32), cap, font=cf,
-           fill=(220, 224, 235))
-    y = panel_y1 + 12
-    d.line([MARGIN, y, W - MARGIN, y], fill=RULE, width=2)
-
-    # --- four story cards, 2 x 2 --------------------------------------
-    y += 12
-    cards = [
-        ("CHINA", "star",
-         "Kim's First State Visit to Beijing",
-         "Kim Jong Un arrived by armoured train for his first state visit "
-         "to China, the first by a North Korean leader since 1982. Xi "
-         "Jinping gave him a 21-gun salute and pledged closer ties."),
-        ("CULTURE", "film",
-         "Michael Caine Dies at 93",
-         "The two-time Oscar winner died peacefully at home in London on "
-         "Tuesday, his family said. His 70-year career ran from Alfie to "
-         "The Dark Knight."),
-        ("UKRAINE", "shield",
-         "Russian Strikes Kill 24; Kyiv Embassy Hit",
-         "Russian drone and missile attacks killed 24 people across "
-         "Ukraine, officials said. The German embassy in Kyiv was damaged "
-         "in the barrage."),
-        ("ALASKA", "quake",
-         "M7.5 Quake Off Alaska; Tsunami Warning",
-         "A M7.5 quake near the Aleutian Islands prompted a tsunami "
-         "warning; a M6.8 quake also shook southern Mexico."),
-    ]
-    card_w = (CW - 24) // 2
-    card_h = 142
-    card_x = [MARGIN, MARGIN + card_w + 24]
-    card_y = [y, y + card_h + 10]
-    for i, (kicker, icon, headline, body) in enumerate(cards):
-        x0 = card_x[i % 2]
-        y0 = card_y[i // 2]
-        d.rectangle([x0, y0, x0 + card_w, y0 + card_h], fill=CARD_BG,
-                    outline=(200, 192, 172), width=1)
-        d.rectangle([x0, y0, x0 + card_w, y0 + 4], fill=RED)
-        draw_icon(d, x0 + 40, y0 + 38, icon)
-        tx = x0 + 76
-        tw = card_w - 76 - 14
-        d.text((tx, y0 + 12), kicker, font=font(SANS_BOLD, 14), fill=RED)
-        hy = draw_wrapped(d, tx, y0 + 34, headline, font(SERIF_BOLD, 21),
-                          tw, INK, leading=24)
-        draw_wrapped(d, tx, hy + 2, body, font(SERIF, 15), tw,
-                     (50, 48, 44), leading=18)
-
-    # --- ALSO strip ----------------------------------------------------
-    y = card_y[1] + card_h + 12
-    d.line([MARGIN, y, W - MARGIN, y], fill=INK, width=2)
-    y += 8
-    d.text((MARGIN, y), "ALSO IN THE NEWS", font=font(SANS_BOLD, 16),
-           fill=RED_DARK)
-    y += 26
-    also = [
-        ("IRAN",
-         "The Washington Post reports Iran used Starlink satellites in "
-         "attacks on U.S. forces."),
-        ("INDIA",
-         "Lok Sabha passes the Delimitation Bill, raising parliament to "
-         "850 seats with a 33% women's quota."),
-        ("CULTURE",
-         "Pantone names 'Aqua Splash' its 2027 Colour of the Year; "
-         "Oxford picks 'slopaganda' as Word of the Year."),
-    ]
-    col_w = (CW - 48) // 3
-    for i, (kicker, text) in enumerate(also):
-        x0 = MARGIN + i * (col_w + 24)
-        d.text((x0, y), kicker, font=font(SANS_BOLD, 14), fill=NAVY)
-        draw_wrapped(d, x0, y + 22, text, font(SERIF, 15), col_w,
-                     (50, 48, 44), leading=19)
-        if i < 2:
-            d.line([x0 + col_w + 12, y, x0 + col_w + 12, y + 62],
-                   fill=(200, 192, 172), width=1)
-
-    # --- footer --------------------------------------------------------
-    fy = H - 34
-    d.line([MARGIN, fy - 10, W - MARGIN, fy - 10], fill=RULE, width=1)
-    centre(d, fy, "Sources: Berkshire Hathaway  \u00b7  Reuters  \u00b7  "
-                  "CNN  \u00b7  The Wall Street Journal  \u00b7  BBC  \u00b7  "
-                  "The New York Times",
-           font(SANS, 13), GREY)
-    return img
+def card(draw, x, y, w, h, kicker, headline, body):
+    """One story card: red top rule, kicker, headline, body text."""
+    rule(draw, x, y, w, RED, 4)
+    draw.text((x, y + 14), kicker, font=SANS_CARD_KICK, fill=RED)
+    head_lines = wrap(draw, headline, SERIF_CARD, w)
+    end = draw_lines(draw, head_lines, x, y + 40, SERIF_CARD, INK, 28)
+    body_lines = wrap(draw, body, SANS_BODY, w)
+    draw_lines(draw, body_lines, x, end + 8, SANS_BODY, INK, 19)
+    print(f"card {kicker!r}: headline {len(head_lines)} lines, body {len(body_lines)} lines")
 
 
 def main():
-    img = build()
-    out = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                       "entry.png")
-    img.save(out, format="PNG")
-    print("wrote", out, img.size)
+    img = Image.new("RGB", (W, H), PAPER)
+    draw = ImageDraw.Draw(img)
+
+    # Top red band.
+    draw.rectangle([0, 0, W, 10], fill=RED)
+
+    # Masthead.
+    title = "THE WORLD"
+    tw = draw.textlength(title, font=SERIF_B)
+    draw.text(((W - tw) / 2, 24), title, font=SERIF_B, fill=INK)
+
+    # Double rule under the masthead.
+    rule(draw, MARGIN, 126, CONTENT, INK, 2)
+    rule(draw, MARGIN, 131, CONTENT, INK, 1)
+
+    # Date line.
+    date_line = "THURSDAY  3  DECEMBER  2026"
+    dw = draw.textlength(date_line, font=SANS_BIG)
+    draw.text(((W - dw) / 2, 140), date_line, font=SANS_BIG, fill=RED)
+
+    # ---- Lead story: Buffett ----
+    draw.text((MARGIN, 178), "LEAD STORY  ·  OBITUARY", font=SANS_KICK, fill=RED)
+    lead_head = "Warren Buffett, the Oracle of Omaha, Dead at 96"
+    head_lines = wrap(draw, lead_head, SERIF_HEAD, CONTENT)
+    end = draw_lines(draw, head_lines, MARGIN, 204, SERIF_HEAD, INK, 52)
+    print(f"lead headline: {len(head_lines)} lines")
+
+    deck = (
+        "Berkshire Hathaway announced on 1 December that its chairman had died. "
+        "Buffett led the company as chief executive until the end of 2025 and "
+        "remained chairman until September 2026. Barack Obama and Hillary Clinton "
+        "led the tributes."
+    )
+    deck_lines = wrap(draw, deck, SERIF_DECK, CONTENT)
+    end = draw_lines(draw, deck_lines, MARGIN, end + 10, SERIF_DECK, INK, 26)
+    print(f"lead deck: {len(deck_lines)} lines")
+
+    # Stat strip: three boxes under the lead.
+    stats = [
+        ("96", "years old"),
+        ("End of 2025", "stepped down as chief executive"),
+        ("Sep 2026", "stepped down as chairman"),
+    ]
+    box_w = (CONTENT - 2 * 20) // 3
+    box_y = 404
+    box_h = 56
+    for i, (big, small) in enumerate(stats):
+        bx = MARGIN + i * (box_w + 20)
+        draw.rectangle([bx, box_y, bx + box_w, box_y + box_h],
+                       fill=BOX_FILL, outline=GOLD, width=1)
+        bw = draw.textlength(big, font=SERIF_STAT)
+        draw.text((bx + (box_w - bw) / 2, box_y + 4), big,
+                  font=SERIF_STAT, fill=INK)
+        sw = draw.textlength(small, font=SANS_STAT)
+        draw.text((bx + (box_w - sw) / 2, box_y + 36), small,
+                  font=SANS_STAT, fill=GRAY)
+
+    rule(draw, MARGIN, 476, CONTENT, INK, 2)
+
+    # ---- Second row: Kim + Caine ----
+    card_w = (CONTENT - 20) // 2
+    row2_y = 492
+    card(draw, MARGIN, row2_y, card_w, 192, "NORTH KOREA  ·  CHINA",
+         "Kim Jong Un Makes First State Visit to Beijing Since 1982",
+         "North Korea's leader arrived by armoured train, was greeted with a "
+         "21-gun salute and met President Xi Jinping in the Chinese capital.")
+    card(draw, MARGIN + card_w + 20, row2_y, card_w, 192, "OBITUARY  ·  LONDON",
+         "Michael Caine, Screen Icon of Six Decades, Dead at 93",
+         "The London-born actor, twice an Oscar winner, died in London on "
+         "1 December. Tributes praised a career from Alfie to The Dark Knight.")
+
+    # ---- Third row: Ukraine + quakes ----
+    row3_y = 692
+    card(draw, MARGIN, row3_y, card_w, 192, "UKRAINE",
+         "Russian Strikes Kill 24 in Ukraine; German Embassy in Kyiv Damaged",
+         "Missile and drone attacks hit cities across Ukraine, officials said. "
+         "The German embassy in Kyiv was damaged in the strikes, Reuters reported.")
+    card(draw, MARGIN + card_w + 20, row3_y, card_w, 192, "EARTHQUAKES",
+         "Magnitude 7.5 Quake Strikes Off Alaska; 6.8 Hits Southern Mexico",
+         "A powerful earthquake off the Alaskan coast triggered a tsunami "
+         "warning. Hours earlier, a magnitude 6.8 quake shook southern Mexico.")
+
+    # ---- Also strip: three short items ----
+    draw.text((MARGIN, 892), "ALSO IN THE NEWS", font=SANS_KICK, fill=RED)
+    rule(draw, MARGIN, 916, CONTENT, INK, 1)
+    also = [
+        ("IRAN", "Iran used Starlink in an attack on US forces, the "
+         "Washington Post reported."),
+        ("INDIA", "Lok Sabha passed the Delimitation Bill: 850 seats, "
+         "33% women's quota."),
+        ("CULTURE", "'Aqua Splash' is Pantone's Colour of the Year 2027; "
+         "Oxford's Word of the Year: 'slopaganda'."),
+    ]
+    col_w = (CONTENT - 2 * 20) // 3
+    for i, (label, text) in enumerate(also):
+        cx = MARGIN + i * (col_w + 20)
+        draw.text((cx, 926), label, font=SANS_ALSO_B, fill=INK)
+        item_lines = wrap(draw, text, SANS_ALSO, col_w)
+        draw_lines(draw, item_lines, cx, 948, SANS_ALSO, INK, 17)
+        print(f"also {label}: {len(item_lines)} lines")
+
+    # Footer: sources.
+    footer = "Sources: Berkshire Hathaway  ·  CNN  ·  Reuters  ·  BBC  ·  PEOPLE"
+    fw = draw.textlength(footer, font=SANS_FOOT)
+    draw.text(((W - fw) / 2, 1000), footer, font=SANS_FOOT, fill=GRAY)
+
+    out_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "entry.png")
+    img.save(out_path, format="PNG")
+    print(f"saved {out_path} ({os.path.getsize(out_path)} bytes)")
 
 
 if __name__ == "__main__":
